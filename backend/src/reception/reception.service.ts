@@ -579,6 +579,9 @@ export class ReceptionService implements OnModuleInit {
         where: { id: stay.id },
         data: { paidAmount, paidUntil: period.to, paidDays: stay.paidDays + period.days },
       });
+      // Ro‘yxatga olishda "To‘lamadi" deb yozilgan qator faqat qarz belgisi (kassaga ta’sir qilmaydi).
+      // To‘lov kelgach u yopiladi: aks holda mijoz to‘lagandan keyin ham ro‘yxatda "To‘lamadi" bo‘lib qoladi.
+      await tx.payment.deleteMany({ where: { stayId: stay.id, status: 'UNPAID' } });
       await tx.auditLog.create({
         data: { userId, action: 'PAYMENT_CREATE', entity: 'Payment', entityId: payment.id, meta: JSON.stringify({ amount }) },
       });
