@@ -1,6 +1,7 @@
 "use client";
 
 import { formatMoney } from "@/lib/format";
+import { DepartedRefundsCard, type RefundData } from "@/components/RefundsPanel";
 
 export type MovementView = "daily" | "weekly" | "monthly" | "yearly";
 
@@ -13,6 +14,8 @@ export type MovementData = {
   cash?: number;
   card?: number;
   terminal?: number;
+  /** Chiqib ketgan mijozlarga qaytarilgan pul (oxirgi 40 kun) — tushumga kirmaydi. */
+  departedRefunds?: RefundData;
   rows: {
     key: string;
     label: string;
@@ -33,7 +36,7 @@ export const MOVEMENT_VIEWS: { id: MovementView; label: string }[] = [
   { id: "yearly", label: "Yillik" },
 ];
 
-export function MovementTable({ data }: { data: MovementData | null }) {
+export function MovementTable({ data, scope }: { data: MovementData | null; scope: "reception" | "admin" | "manager" }) {
   if (!data) return null;
   return (
     <div>
@@ -66,6 +69,7 @@ export function MovementTable({ data }: { data: MovementData | null }) {
           <p>Terminal</p>
           <strong className="text-lg">{formatMoney(data.terminal || 0)}</strong>
         </div>
+        <DepartedRefundsCard data={data.departedRefunds} scope={scope} className="col-span-2 lg:col-span-4" />
       </div>
       <div className="mt-4 hidden overflow-x-auto lg:block">
         <table className="data-table">

@@ -7,6 +7,8 @@ import { api } from "@/lib/api";
 import { AddPaymentModal } from "@/components/AddPaymentModal";
 import { ConfirmModal } from "@/components/ConfirmModal";
 import { EditCustomerModal } from "@/components/EditCustomerModal";
+import { FreezeModal } from "@/components/FreezeModal";
+import { FrozenMark } from "@/components/FrozenMark";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   checkoutDate,
@@ -23,6 +25,7 @@ import {
   payStatusLabel,
   sectorLabel,
   stayTypeLabel,
+  todayISO,
 } from "@/lib/format";
 
 type Stay = {
@@ -55,6 +58,16 @@ type Payment = {
   stay?: { room: { number: string }; bed: { number: number } } | null;
 };
 
+/** Muzlatish: shu kunlarda to‘lov hisoblanmaydi. Tugash kuni kirmaydi. */
+type Freeze = {
+  id: string;
+  startDate: string;
+  endDate: string;
+  days: number;
+  note?: string | null;
+  createdBy?: { fullName: string } | null;
+};
+
 type Profile = {
   id: string;
   fullName: string;
@@ -68,7 +81,17 @@ type Profile = {
   createdAt: string;
   createdBy?: { fullName: string } | null;
   paid: number;
-  current?: (Stay & { dueDate?: string | null; daysLeft?: number | null; paidDaysLabel?: string; overdue?: boolean }) | null;
+  current?:
+    | (Stay & {
+        dueDate?: string | null;
+        daysLeft?: number | null;
+        paidDaysLabel?: string;
+        overdue?: boolean;
+        freezes?: Freeze[];
+        /** Bugun muzlatilgan bo‘lsa — o‘sha muzlatish. */
+        frozen?: Freeze | null;
+      })
+    | null;
   stays: Stay[];
   payments: Payment[];
 };
@@ -90,6 +113,8 @@ export default function ReceptionCustomerProfile() {
   const [pay, setPay] = useState(false);
   const [edit, setEdit] = useState(false);
   const [drop, setDrop] = useState(false);
+  const [freeze, setFreeze] = useState(false);
+  const [unfreeze, setUnfreeze] = useState<Freeze | null>(null);
 
   const load = useCallback(
     () =>
@@ -114,6 +139,18 @@ export default function ReceptionCustomerProfile() {
     }
   }
 
+  async function removeFreeze(id: string) {
+    setError("");
+    try {
+      await api(`/api/v1/reception/freezes/${id}`, { method: "DELETE" });
+      load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Muzlatishni olib tashlab bo‘lmadi.");
+    } finally {
+      setUnfreeze(null);
+    }
+  }
+
   if (!c) {
     return error ? (
       <p className="rounded-md bg-[#f8ecec] px-4 py-3 text-sm text-[#9b3b3b]">{error}</p>
@@ -133,9 +170,17 @@ export default function ReceptionCustomerProfile() {
 
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h2 className="text-2xl font-semibold text-navy">{c.fullName}</h2>
+          <h2 className="flex items-center gap-2 text-2xl font-semibold text-navy">
+            {c.fullName}
+            <FrozenMark freeze={stay?.frozen} className="[&>svg]:h-6 [&>svg]:w-6" />
+          </h2>
           <div className="mt-2 flex flex-wrap items-center gap-2 text-sm text-muted">
             <StatusBadge value={stay ? "ACTIVE" : "COMPLETED"} label={stay ? "Yashaydi" : "Chiqib ketgan"} />
+            {stay?.frozen ? (
+              <span className="rounded-full bg-[#e6f0fa] px-2.5 py-0.5 text-xs font-semibold text-royal">
+                Muzlatilgan · {formatDate(stay.frozen.endDate)} gacha
+              </span>
+            ) : null}
             {stay ? (
               <span>
                 {sectorLabel(stay.room.sector)} · {stay.room.number}-xona · {stay.bed.number}-o‘rin
@@ -147,6 +192,11 @@ export default function ReceptionCustomerProfile() {
           {stay ? (
             <button type="button" className="btn-primary" onClick={() => setPay(true)}>
               To‘lov qo‘shish
+            </button>
+          ) : null}
+          {stay ? (
+            <button type="button" className="btn-secondary" onClick={() => setFreeze(true)}>
+              Muzlatish
             </button>
           ) : null}
           <button type="button" className="btn-secondary" onClick={() => setEdit(true)}>
@@ -214,6 +264,59 @@ export default function ReceptionCustomerProfile() {
             <Field label="Qolgan kun">{daysLeftLabel(stay.daysLeft)}</Field>
             <Field label="Oylik narx">{stay.monthlyPrice ? formatMoney(stay.monthlyPrice) : "—"}</Field>
           </div>
+        </section>
+      ) : null}
+
+      {stay ? (
+        <section className="card p-5">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold text-navy">Muzlatish</h3>
+            <button type="button" className="btn-secondary min-h-9 px-3 text-sm" onClick={() => setFreeze(true)}>
+              Muzlatish qo‘shish
+            </button>
+          </div>
+          <p className="mb-3 text-xs text-muted">
+            Muzlatilgan kunlarda to‘lov hisoblanmaydi — to‘lov muddati shuncha kunga suriladi. Tugash sanasidan hisob yana davom etadi.
+          </p>
+          {stay.freezes?.length ? (
+            <div className="overflow-x-auto">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Muzlatish sanasi</th>
+                    <th>Tugash sanasi</th>
+                    <th>Kunlar</th>
+                    <th>Holat</th>
+                    <th>Izoh</th>
+                    <th>Kim qo‘ydi</th>
+                    <th>Amal</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {stay.freezes.map((f) => {
+                    const state = stay.frozen?.id === f.id ? "Hozir muzlatilgan" : todayISO(f.startDate) > todayISO() ? "Kutilmoqda" : "Tugagan";
+                    return (
+                      <tr key={f.id}>
+                        <td className="whitespace-nowrap">{formatDate(f.startDate)}</td>
+                        <td className="whitespace-nowrap">{formatDate(f.endDate)}</td>
+                        <td>{f.days} kun</td>
+                        <td>{state}</td>
+                        <td>{f.note || "—"}</td>
+                        <td>{f.createdBy?.fullName || "—"}</td>
+                        <td>
+                          <button type="button" className="text-sm font-semibold text-danger" onClick={() => setUnfreeze(f)}>
+                            Olib tashlash
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="text-sm text-muted">Muzlatish qo‘yilmagan.</p>
+          )}
         </section>
       ) : null}
 
@@ -315,6 +418,7 @@ export default function ReceptionCustomerProfile() {
             monthlyPrice: stay.monthlyPrice,
             paidDays: stay.paidDays,
             startDate: stay.startDate,
+            paidUntil: stay.paidUntil,
             customerName: c.fullName,
           }}
           onClose={() => setPay(false)}
@@ -322,6 +426,28 @@ export default function ReceptionCustomerProfile() {
             setPay(false);
             load();
           }}
+        />
+      ) : null}
+      {freeze && stay ? (
+        <FreezeModal
+          stayId={stay.id}
+          customerName={c.fullName}
+          dueDate={stay.dueDate}
+          onClose={() => setFreeze(false)}
+          onSaved={() => {
+            setFreeze(false);
+            load();
+          }}
+        />
+      ) : null}
+      {unfreeze ? (
+        <ConfirmModal
+          danger
+          title="Muzlatishni olib tashlash"
+          text={`${formatDate(unfreeze.startDate)} – ${formatDate(unfreeze.endDate)} (${unfreeze.days} kun) muzlatish olib tashlansinmi?\nTo‘lov muddati shu kunlarsiz qayta hisoblanadi.`}
+          confirmLabel="Olib tashlash"
+          onClose={() => setUnfreeze(null)}
+          onConfirm={() => removeFreeze(unfreeze.id)}
         />
       ) : null}
       {edit ? (

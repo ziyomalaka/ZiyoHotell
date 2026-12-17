@@ -13,7 +13,8 @@ import {
   todayISO,
 } from '../common/datetime';
 import { GENDERS, genderLabel, roomGender } from '../common/gender';
-import { cashCardTotals, checkoutDate, INCOME_STATUSES, LIVE_STAY_WHERE, livePaymentWhere, netIncome } from '../common/billing';
+import { activeFreeze, cashCardTotals, checkoutDate, INCOME_STATUSES, LIVE_STAY_WHERE, livePaymentWhere, netIncome } from '../common/billing';
+import { frozenSelect } from '../common/freeze';
 import { sectorBreakdown } from '../common/sector';
 import { ReportsService } from '../reports/reports.service';
 
@@ -338,7 +339,7 @@ export class ManagerService {
     const rows = await this.prisma.customer.findMany({
       where,
       include: {
-        occupancy: { include: { stay: { include: { room: true, bed: true } } } },
+        occupancy: { include: { stay: { include: { room: true, bed: true, freezes: { select: frozenSelect } } } } },
         stays: { orderBy: { startDate: 'desc' }, include: { room: true, bed: true } },
       },
     });
@@ -360,6 +361,8 @@ export class ManagerService {
         payStatus: stay ? (stay.paidAmount > 0 ? 'PAID' : 'UNPAID') : '—',
         debt,
         status: c.occupancy ? 'ACTIVE' : 'COMPLETED',
+        // Bugun muzlatilgan bo‘lsa — ro‘yxatda qor parchasi belgisi uchun.
+        frozen: c.occupancy ? activeFreeze(c.occupancy.stay.freezes) : null,
       };
     });
     if (opts.tab === 'debt') mapped = mapped.filter((r) => r.debt > 0);
@@ -375,7 +378,7 @@ export class ManagerService {
     const customer = await this.prisma.customer.findFirst({
       where: { id, deletedAt: null },
       include: {
-        occupancy: { include: { stay: { include: { room: true, bed: true } } } },
+        occupancy: { include: { stay: { include: { room: true, bed: true, freezes: { select: frozenSelect } } } } },
         stays: { include: { room: true, bed: true, checkLogs: true }, orderBy: { createdAt: 'desc' } },
         payments: { include: { createdBy: { select: { fullName: true } } }, orderBy: { paidAt: 'desc' } },
       },
@@ -386,7 +389,7 @@ export class ManagerService {
     const payments = current ? customer.payments.filter((p) => p.stayId === current.id) : [];
     const paid = netIncome(payments);
     const debt = customer.stays.reduce((acc, s) => acc + stayDebt(s.totalAmount, s.paidAmount), 0);
-    return { ...customer, payments, paid, debt };
+    return { ...customer, payments, paid, debt, frozen: current ? activeFreeze(current.freezes) : null };
   }
 
   async payments(opts: {
@@ -488,6 +491,7 @@ export class ManagerService {
       ...cashCardTotals(rows),
       bank: sum((p) => p.method === 'BANK'),
       other: sum((p) => p.method === 'OTHER'),
+      departedRefunds: await this.reports.departedRefunds(date, date, floor),
       rows,
     };
   }
@@ -548,6 +552,7 @@ export class ManagerService {
       daily: netIncome(rows.filter((p) => p.type === 'DAILY')),
       monthly: netIncome(rows.filter((p) => p.type === 'MONTHLY')),
       migrant: netIncome(rows.filter((p) => p.type === 'MIGRANT')),
+      departedRefunds: await this.reports.departedRefunds(from, end, floor),
       chart,
       rows,
       stayRows,

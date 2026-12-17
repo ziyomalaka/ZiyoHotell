@@ -21,6 +21,8 @@ export type PayStay = {
   monthlyPrice?: number;
   paidDays?: number | null;
   startDate?: string | null;
+  /** Hozirgi to‘lov muddati (muzlatish bilan surilgan bo‘lishi mumkin): yangi muddat shundan hisoblanadi. */
+  paidUntil?: string | null;
   customerName: string;
 };
 
@@ -53,10 +55,13 @@ export function AddPaymentModal({
     ? Math.max(0, Math.trunc(Number(extraDays) || 0))
     : daysForAmount(Number(amount || 0), price, type);
   const start = stay.startDate ? todayISO(stay.startDate) : "";
-  const coveredUntil =
-    days && start
-      ? formatDate(addDays(parseDate(start), (stay.paidDays || 0) + days))
-      : null;
+  const coveredUntil = !days
+    ? null
+    : stay.paidUntil
+      ? formatDate(addDays(parseDate(todayISO(stay.paidUntil)), days))
+      : start
+        ? formatDate(addDays(parseDate(start), (stay.paidDays || 0) + days))
+        : null;
 
   async function submit(e: FormEvent) {
     e.preventDefault();

@@ -2,6 +2,7 @@ import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/commo
 import { PrismaService } from '../prisma/prisma.service';
 import { REMIND_AT_HOUR, daysLeftUntil, needsReminder } from '../common/billing';
 import { formatDate, formatMoney, msUntilHour, tashkentClock, todayISO } from '../common/datetime';
+import { syncAllFrozen } from '../common/freeze';
 
 type StayForReminder = {
   id: string;
@@ -73,6 +74,8 @@ export class RemindersService implements OnModuleInit, OnModuleDestroy {
 
   private async build(now: Date) {
     const forDate = todayISO(now);
+    // Muddati o'tgan mijoz muzlatilgan bo'lsa, muddati kunma-kun suriladi: avval shuni yangilaymiz.
+    await syncAllFrozen(this.prisma, now);
     const stays = (await this.prisma.stay.findMany({
       where: { status: 'ACTIVE', occupancy: { isNot: null } },
       select: {

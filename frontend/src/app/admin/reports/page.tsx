@@ -6,6 +6,7 @@ import { SectorFilter } from "@/components/SectorFilter";
 import { MovementTable, MOVEMENT_VIEWS, type MovementData, type MovementView } from "@/components/MovementTable";
 import { PaymentDueTable, type PaymentDueData } from "@/components/PaymentDueTable";
 import { StatCard } from "@/components/StatCard";
+import { DepartedRefundsCard, type RefundData } from "@/components/RefundsPanel";
 import { checkoutDate, dash, displayUzPhone, floorLabel, formatDate, formatMoney, roomBedLabel } from "@/lib/format";
 
 type SectorStat = { sector: number; name: string; rooms: number; beds: number; occupied: number; free: number; percent: number };
@@ -51,7 +52,16 @@ export default function AdminReportsPage() {
       status: string;
     }[];
   } | null;
-  const payments = data as { daily?: number; monthly?: number; migrant?: number; total?: number; paid?: number; partial?: number; unpaid?: number } | null;
+  const payments = data as {
+    daily?: number;
+    monthly?: number;
+    migrant?: number;
+    total?: number;
+    paid?: number;
+    partial?: number;
+    unpaid?: number;
+    departedRefunds?: RefundData;
+  } | null;
   const occupancy = data as {
     rooms?: number;
     beds?: number;
@@ -168,6 +178,7 @@ export default function AdminReportsPage() {
           <StatCard label="To‘langan" value={formatMoney(payments.paid || 0)} />
           <StatCard label="Qisman" value={formatMoney(payments.partial || 0)} />
           <StatCard label="Qarzdorlik" value={formatMoney(payments.unpaid || 0)} />
+          <DepartedRefundsCard data={payments.departedRefunds} scope="admin" className="col-span-2 p-5 sm:col-span-3" />
         </div>
       ) : null}
       {type === "occupancy" && occupancy ? (
@@ -240,7 +251,7 @@ export default function AdminReportsPage() {
       ) : null}
       {type === "movement" ? (
         <div className="mt-5">
-          <MovementTable data={data as MovementData | null} />
+          <MovementTable data={data as MovementData | null} scope="admin" />
         </div>
       ) : null}
       {type === "staff" ? (

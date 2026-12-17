@@ -7,6 +7,7 @@ import { ConfirmModal } from "@/components/ConfirmModal";
 import { EditCustomerModal } from "@/components/EditCustomerModal";
 import { SectorFilter } from "@/components/SectorFilter";
 import { StatusBadge } from "@/components/StatusBadge";
+import { FrozenMark } from "@/components/FrozenMark";
 import { checkoutDate, customerGenderLabel, dash, displayUzPhone, floorLabel, formatDate, payStatusLabel, stayTypeLabel } from "@/lib/format";
 
 type Row = {
@@ -17,6 +18,8 @@ type Row = {
   gender: string;
   payStatus: string;
   living?: boolean;
+  /** Bugun muzlatilgan bo‘lsa — qor parchasi chiqadi. */
+  frozen?: { startDate: string; endDate: string } | null;
   occupancy?: {
     stay: {
       id: string;
@@ -112,7 +115,10 @@ export default function AdminCustomersPage() {
           <tbody>
             {data.rows.map((r) => (
               <tr key={r.id}>
-                <td>{r.fullName}</td>
+                <td>
+                  {r.fullName}
+                  <FrozenMark freeze={r.frozen} className="ml-1.5" />
+                </td>
                 <td>{displayUzPhone(r.phone)}</td>
                 <td>{dash(r.passportId)}</td>
                 <td>{formatDate(r.birthDate)}</td>
@@ -170,6 +176,7 @@ export default function AdminCustomersPage() {
             monthlyPrice: payRow.occupancy.stay.monthlyPrice,
             paidDays: payRow.occupancy.stay.paidDays,
             startDate: payRow.occupancy.stay.startDate,
+            paidUntil: payRow.occupancy.stay.paidUntil,
             customerName: payRow.fullName,
           }}
           onClose={() => setPayRow(null)}

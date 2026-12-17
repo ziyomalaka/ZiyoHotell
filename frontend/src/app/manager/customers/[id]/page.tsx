@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { api } from "@/lib/api";
+import { FrozenMark } from "@/components/FrozenMark";
 import {
   customerGenderLabel,
   dash,
@@ -17,6 +18,8 @@ import {
 
 type Profile = {
   fullName: string;
+  /** Bugun muzlatilgan bo‘lsa — qor parchasi chiqadi. */
+  frozen?: { startDate: string; endDate: string } | null;
   phone: string;
   gender: string;
   passportId: string; birthDate?: string | null;
@@ -53,6 +56,11 @@ export default function ManagerCustomerProfile() {
     <div className="space-y-5">
       <h1 className="sr-only">{c.fullName}</h1>
       <section className="grid gap-3 card p-5 text-sm sm:grid-cols-2">
+        {c.frozen ? (
+          <p className="sm:col-span-2">
+            <FrozenMark freeze={c.frozen} withText />
+          </p>
+        ) : null}
         <p>Telefon: {displayUzPhone(c.phone)}</p>
         <p>Jins: {customerGenderLabel(c.gender)}</p>
         <p>ID raqami: {dash(c.passportId)}</p>

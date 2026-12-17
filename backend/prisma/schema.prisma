@@ -32,6 +32,7 @@ model User {
   backups       Backup[]
   refreshTokens RefreshToken[]
   checkouts     Stay[]         @relation("StayCheckedOutBy")
+  freezes       Freeze[]       @relation("FreezeCreatedBy")
 
   @@index([role])
   @@index([workStatus])
@@ -201,11 +202,30 @@ model Stay {
   payments     Payment[]
   checkLogs    CheckLog[]
   reminders    Reminder[]
+  freezes      Freeze[]
 
   @@index([status])
   @@index([startDate])
   @@index([customerId])
   @@index([bedId])
+}
+
+/// Muzlatish: shu kunlar oralig'ida mijozning to'lovi hisoblanmaydi — to'lov muddati shuncha kunga suriladi.
+model Freeze {
+  id          String   @id @default(uuid())
+  stayId      String
+  /// Muzlatish boshlanadigan kun.
+  startDate   DateTime
+  /// Muzlatish tugaydigan kun: shu kundan hisob yana davom etadi (muzlatilgan kunlar = tugash − boshlanish).
+  endDate     DateTime
+  note        String?
+  createdById String
+  createdAt   DateTime @default(now())
+
+  stay      Stay @relation(fields: [stayId], references: [id], onDelete: Cascade)
+  createdBy User @relation("FreezeCreatedBy", fields: [createdById], references: [id])
+
+  @@index([stayId])
 }
 
 model Payment {

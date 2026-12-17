@@ -5,6 +5,7 @@ import { api } from "@/lib/api";
 import { LoadingSkeleton } from "@/components/EmptyState";
 import { SectorFilter } from "@/components/SectorFilter";
 import { StatusBadge } from "@/components/StatusBadge";
+import { DepartedRefundsCard, type RefundData } from "@/components/RefundsPanel";
 import { checkoutDate, floorLabel, formatDate, formatMoney, payStatusLabel, roomBedLabel, stayTypeLabel } from "@/lib/format";
 import { useTodayISO } from "@/components/CurrentDate";
 
@@ -31,6 +32,8 @@ type Data = {
   migrant?: number;
   /** Chiqishda qaytarilgan pul (tushumdan ayirilgan). */
   refund?: number;
+  /** Shu oyda chiqib ketgan mijozlarga qaytarilgan pul (tushumga kirmaydi). */
+  departedRefunds?: RefundData;
   paid: number;
   unpaid: number;
   partial: number;
@@ -115,6 +118,7 @@ export default function ManagerMonthlyPaymentsPage() {
           <p className="leading-tight">To‘lamaganlar</p>
           <strong className="text-lg sm:text-[1.45rem]">{data.unpaid + data.partial}</strong>
         </div>
+        <DepartedRefundsCard data={data.departedRefunds} scope="manager" className="col-span-2 sm:col-span-3" />
       </div>
       <div className="mt-5 hidden overflow-x-auto lg:block">
         <table className="data-table">

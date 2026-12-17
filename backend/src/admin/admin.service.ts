@@ -10,7 +10,8 @@ import { AppError, required } from '../common/errors';
 import { AuthService } from '../auth/auth.service';
 import { dayEnd, dayStart, todayISO } from '../common/datetime';
 import { genderWord, roomGender } from '../common/gender';
-import { capacityMonthlyPrice, checkoutDate, DEFAULT_DAILY_PRICE, DEFAULT_MONTHLY_PRICE, INCOME_STATUSES, LIVE_STAY_WHERE, livePaymentWhere, netIncome } from '../common/billing';
+import { activeFreeze, capacityMonthlyPrice, checkoutDate, DEFAULT_DAILY_PRICE, DEFAULT_MONTHLY_PRICE, INCOME_STATUSES, LIVE_STAY_WHERE, livePaymentWhere, netIncome } from '../common/billing';
+import { frozenSelect } from '../common/freeze';
 import { DEFAULT_ROLE_PERMISSIONS, normalizeRole } from '../common/roles';
 
 const execFileAsync = promisify(execFile);
@@ -583,6 +584,7 @@ export class AdminService {
       await tx.payment.updateMany({ where: { createdById: id }, data: { createdById: actorId } });
       await tx.payment.updateMany({ where: { cancelledById: id }, data: { cancelledById: actorId } });
       await tx.checkLog.updateMany({ where: { createdById: id }, data: { createdById: actorId } });
+      await tx.freeze.updateMany({ where: { createdById: id }, data: { createdById: actorId } });
       await tx.backup.updateMany({ where: { createdById: id }, data: { createdById: actorId } });
       await tx.auditLog.updateMany({ where: { userId: id }, data: { userId: actorId } });
       await tx.refreshToken.deleteMany({ where: { userId: id } });
@@ -798,7 +800,7 @@ export class AdminService {
         orderBy: { createdAt: 'desc' },
         include: {
           createdBy: { select: { fullName: true } },
-          occupancy: { include: { stay: { include: { room: true, bed: true } } } },
+          occupancy: { include: { stay: { include: { room: true, bed: true, freezes: { select: frozenSelect } } } } },
           stays: { include: { room: true, bed: true }, orderBy: { createdAt: 'desc' }, take: 1 },
         },
       }),
@@ -824,7 +826,9 @@ export class AdminService {
             }
           : null;
         const payStatus = !stay ? 'UNPAID' : stay.paidAmount > 0 ? 'PAID' : 'UNPAID';
-        return { ...c, living: Boolean(live), occupancy, payStatus };
+        // Bugun muzlatilgan bo‘lsa — ro‘yxatda qor parchasi belgisi uchun.
+        const frozen = live ? activeFreeze(live.freezes) : null;
+        return { ...c, living: Boolean(live), occupancy, payStatus, frozen };
       })
       .filter((c) => {
         if (!opts.pay) return true;
@@ -838,7 +842,7 @@ export class AdminService {
     const customer = await this.prisma.customer.findFirst({
       where: { id, deletedAt: null },
       include: {
-        occupancy: { include: { stay: { include: { room: true, bed: true } } } },
+        occupancy: { include: { stay: { include: { room: true, bed: true, freezes: { select: frozenSelect } } } } },
         stays: { include: { room: true, bed: true, payments: true }, orderBy: { createdAt: 'desc' } },
         payments: { orderBy: { paidAt: 'desc' } },
       },
@@ -859,6 +863,7 @@ export class AdminService {
       payments: current ? customer.payments.filter((p) => p.stayId === current.id) : [],
       debt,
       audits,
+      frozen: current ? activeFreeze(current.freezes) : null,
     };
   }
 

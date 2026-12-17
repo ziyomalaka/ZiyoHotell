@@ -1,9 +1,22 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
-import { UZ_MONTHS, addDays, dayEnd, dayStart, todayISO } from '../common/datetime';
+import { UZ_MONTHS, addDays, dayEnd, dayStart, parseDate, todayISO } from '../common/datetime';
 import { GENDERS, genderLabel, roomGender } from '../common/gender';
-import { cashCardTotals, INCOME_STATUSES, LIVE_STAY_WHERE, livePaymentWhere, methodSplit, netIncome, periodInfo, signedAmount } from '../common/billing';
+import {
+  cashCardTotals,
+  EARLY_CHECKOUT_DAY_PRICE,
+  frozenDaysBetween,
+  INCOME_STATUSES,
+  LIVE_STAY_WHERE,
+  livePaymentWhere,
+  methodSplit,
+  netIncome,
+  periodInfo,
+  REFUND_PANEL_DAYS,
+  signedAmount,
+  stayedDaysBetween,
+} from '../common/billing';
 import { sectorBreakdown } from '../common/sector';
 
 @Injectable()
@@ -151,7 +164,92 @@ export class ReportsService {
       partial: 0,
       unpaid: unpaidStays.reduce((acc, s) => acc + Math.max(0, s.totalAmount - s.paidAmount), 0),
       unpaidCount: unpaidStays.length,
+      departedRefunds: await this.departedRefunds(from, to, level),
       rows: payments,
+    };
+  }
+
+  /** "Qaytimlar" paneli: oxirgi 40 kundagi barcha qaytimlar. */
+  async refundPanel(floor?: number | null, now = new Date()) {
+    return this.departedRefunds(undefined, undefined, floor, now);
+  }
+
+  /**
+   * Chiqib ketgan mijozlarga qaytarilgan pul (qaytim). Har qatorda kim, qachon kirib qachon chiqdi,
+   * qaysi xona va o‘rindan, necha kun turdi va qaytim qanday hisoblangani (turgan kunlar × 55 000,
+   * to‘lagan summadan ayirilib). Tushumga kirmaydi — panelda va hisobotlarda alohida ko‘rsatiladi.
+   * Yozuv chiqib ketgan kundan 40 kun ko‘rinadi, keyin hamma joydan chiqadi (yashash tarixi bazada qoladi).
+   * `from`/`to` — hisobot davri; u 40 kunlik oyna bilan kesishtiriladi.
+   */
+  async departedRefunds(from?: string, to?: string, floor?: number | null, now = new Date()) {
+    const windowStart = todayISO(addDays(parseDate(todayISO(now)), -(REFUND_PANEL_DAYS - 1)));
+    const start = from && from > windowStart ? from : windowStart;
+    const level = this.level(floor);
+    const refunds = await this.prisma.payment.findMany({
+      where: {
+        status: 'REFUND',
+        paidAt: { gte: dayStart(start), ...(to ? { lte: dayEnd(to) } : {}) },
+        stay: { status: 'COMPLETED', ...(level ? { room: { sector: { number: level } } } : {}) },
+      },
+      select: {
+        id: true,
+        amount: true,
+        method: true,
+        paidAt: true,
+        customer: { select: { fullName: true, phone: true } },
+        stay: {
+          select: {
+            type: true,
+            startDate: true,
+            endDate: true,
+            room: { select: { number: true, floor: true, sector: { select: { number: true, name: true, floor: true } } } },
+            bed: { select: { number: true } },
+            checkedOutBy: { select: { fullName: true } },
+            payments: { where: { status: 'PAID' }, select: { amount: true } },
+            freezes: { select: { startDate: true, endDate: true } },
+          },
+        },
+      },
+      orderBy: { paidAt: 'desc' },
+    });
+    const rows = refunds.map((r) => {
+      const endDate = r.stay.endDate ?? r.paidAt;
+      // Muzlatilgan kunlar turgan kunlarga qo‘shilmaydi (ular uchun to‘lov hisoblanmaydi).
+      const frozenDays = frozenDaysBetween(r.stay.freezes, r.stay.startDate, endDate);
+      const stayedDays = Math.max(0, stayedDaysBetween(r.stay.startDate, endDate) - frozenDays);
+      const paid = r.stay.payments.reduce((acc, p) => acc + p.amount, 0);
+      const charged = stayedDays * EARLY_CHECKOUT_DAY_PRICE;
+      return {
+        id: r.id,
+        fullName: r.customer.fullName,
+        phone: r.customer.phone,
+        type: r.stay.type,
+        sector: r.stay.room.sector,
+        floor: r.stay.room.floor,
+        room: r.stay.room.number,
+        bed: r.stay.bed.number,
+        startDate: r.stay.startDate,
+        endDate,
+        stayedDays,
+        frozenDays,
+        dayPrice: EARLY_CHECKOUT_DAY_PRICE,
+        charged,
+        paid,
+        remaining: Math.max(0, paid - charged),
+        amount: r.amount,
+        method: r.method,
+        checkedOutBy: r.stay.checkedOutBy?.fullName ?? null,
+        // Necha kundan keyin paneldan chiqadi: chiqqan kuni 40, ertasiga 39, ...
+        keepDays: Math.max(1, REFUND_PANEL_DAYS - stayedDaysBetween(r.paidAt, now)),
+      };
+    });
+    return {
+      floor: level,
+      keepDays: REFUND_PANEL_DAYS,
+      total: rows.reduce((acc, r) => acc + r.amount, 0),
+      count: rows.length,
+      ...cashCardTotals(refunds.map((r) => ({ method: r.method, amount: r.amount }))),
+      rows,
     };
   }
 
@@ -301,6 +399,7 @@ export class ReportsService {
       cash: split.cash,
       card: split.card,
       terminal: split.terminal,
+      departedRefunds: await this.departedRefunds(todayISO(since), undefined, level),
       rows,
     };
   }

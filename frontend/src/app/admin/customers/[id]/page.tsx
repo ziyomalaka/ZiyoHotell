@@ -3,12 +3,15 @@
 import { useEffect, useState } from "react";
 import { useParams } from "next/navigation";
 import { api } from "@/lib/api";
+import { FrozenMark } from "@/components/FrozenMark";
 import { customerGenderLabel, dash, displayUzPhone, floorLabel, formatDate, formatMoney,
   payStatusLabel,
   paymentAmountLabel } from "@/lib/format";
 
 type Profile = {
   fullName: string;
+  /** Bugun muzlatilgan bo‘lsa — qor parchasi chiqadi. */
+  frozen?: { startDate: string; endDate: string } | null;
   phone: string;
   gender: string;
   passportId: string; birthDate?: string | null;
@@ -40,6 +43,11 @@ export default function CustomerProfilePage() {
     <div className="space-y-5">
       <h1 className="sr-only">{c.fullName}</h1>
       <section className="card p-5 text-sm">
+        {c.frozen ? (
+          <p className="sm:col-span-2">
+            <FrozenMark freeze={c.frozen} withText />
+          </p>
+        ) : null}
         <p>Telefon: {displayUzPhone(c.phone)}</p>
         <p>Jins: {customerGenderLabel(c.gender)}</p>
         <p>ID raqami: {dash(c.passportId)}</p>

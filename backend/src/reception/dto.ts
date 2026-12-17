@@ -394,3 +394,19 @@ export class PageQueryDto {
   @Min(1)
   floor?: number;
 }
+
+/** Muzlatish: boshlanish va tugash kuni (YYYY-MM-DD). Tugash kunidan hisob yana davom etadi. */
+export class FreezeDto {
+  @ApiProperty({ example: '2026-12-20' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  startDate!: string;
+
+  @ApiProperty({ example: '2026-12-30' })
+  @Matches(/^\d{4}-\d{2}-\d{2}$/)
+  endDate!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  note?: string;
+}

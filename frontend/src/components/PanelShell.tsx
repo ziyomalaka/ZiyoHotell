@@ -8,6 +8,7 @@ const nav = [
   { href: "/rooms", label: "Xonalar va o‘rinlar", short: "Xonalar", icon: "bed" },
   { href: "/stays", label: "Kirish / Chiqish", short: "Kirish", icon: "door" },
   { href: "/reports", label: "Hisobotlar", short: "Hisobot", icon: "chart" },
+  { href: "/refunds", label: "Chiqib ketganlar qaytimi", short: "Qaytim", icon: "refund" },
 ];
 
 export function PanelShell({ children, user }: { children: React.ReactNode; user: SessionUser }) {

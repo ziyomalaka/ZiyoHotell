@@ -18,6 +18,7 @@ const icons: Record<string, string> = {
   users: "M12 12a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm-7 8v-1.5C5 16 8 14 12 14s7 2 7 4.5V20",
   more: "M5 12h.01M12 12h.01M19 12h.01",
   debt: "M12 3v18m-7-7c0 2.8 3.1 5 7 5s7-2.2 7-5-3.1-5-7-5-7-2.2-7-5 3.1-5 7-5 7 2.2 7 5",
+  refund: "M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-4",
 };
 
 export function NavIcon({ name }: { name: string }) {

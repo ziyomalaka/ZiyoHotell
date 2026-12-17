@@ -143,7 +143,55 @@ export class ExcelService {
     sheet.addRow(['Naqd', formatMoney(data.cash)]);
     sheet.addRow(['Karta', formatMoney(data.card)]);
     sheet.addRow(['Terminal', formatMoney(data.terminal)]);
+    this.departedRefundsBlock(sheet, data.departedRefunds);
     return data;
+  }
+
+  /**
+   * "Chiqib ketgan mijozlar qaytimlari" bloki (oxirgi 40 kun): tushumga kirmaydi, alohida ko‘rsatiladi.
+   * Har mijoz: qayerdan, qachon kirib qachon chiqdi, necha kun turdi, kuniga 55 000 dan hisob,
+   * to‘lagani, qolgani va qaytarilgani.
+   */
+  private departedRefundsBlock(sheet: ExcelJS.Worksheet, data: Awaited<ReturnType<ReportsService['departedRefunds']>>) {
+    sheet.addRow([]);
+    sheet.addRow([
+      `CHIQIB KETGAN MIJOZLAR QAYTIMLARI: ${formatMoney(data.total)} (${data.count} ta mijoz, oxirgi ${data.keepDays} kun, tushumga kirmaydi)`,
+    ]);
+    if (!data.rows.length) return;
+    sheet.addRow([
+      '№',
+      'Mijoz',
+      'Sektor',
+      'Xona/O‘rin',
+      'Kirgan',
+      'Chiqqan',
+      'Turgan kun',
+      'Kuniga',
+      'Turgan kunlar summasi',
+      'To‘lagan',
+      'Qolgan summa',
+      'Qaytarilgan',
+      'Usul',
+      'Kim chiqargan',
+    ]);
+    data.rows.forEach((r, i) =>
+      sheet.addRow([
+        i + 1,
+        r.fullName,
+        r.sector ? sectorLabel(r.sector) : r.floor,
+        `${r.room}/${r.bed}`,
+        formatDate(r.startDate),
+        formatDate(r.endDate),
+        r.stayedDays,
+        formatMoney(r.dayPrice),
+        formatMoney(r.charged),
+        formatMoney(r.paid),
+        formatMoney(r.remaining),
+        formatMoney(r.amount),
+        methodLabel(r.method),
+        r.checkedOutBy || '—',
+      ]),
+    );
   }
 
   /** Kunlik tushum varag‘i: bir kunda qancha tushdi, qaysi to‘lov turida va kim kiritdi. */
@@ -184,6 +232,7 @@ export class ExcelService {
         r.createdBy.fullName,
       ]),
     );
+    this.departedRefundsBlock(sheet, data.departedRefunds);
     return data;
   }
 
@@ -304,6 +353,7 @@ export class ExcelService {
     sheet.addRow([`KARTA: ${formatMoney(data.card)}`]);
     sheet.addRow([`TERMINAL: ${formatMoney(data.terminal)}`]);
     sheet.addRow([`JAMI QARZDORLIK: ${formatMoney(data.unpaid)}`]);
+    this.departedRefundsBlock(sheet, data.departedRefunds);
     return this.file(wb, `Yotoqxona_Tolovlar${fx}_${day}.xlsx`);
   }
 
@@ -411,6 +461,7 @@ export class ExcelService {
         payStatusLabel(r.status),
       ]),
     );
+    this.departedRefundsBlock(sheet, data.departedRefunds);
     return this.file(wb, `Yotoqxona_Tolovlar${fx}_${day.slice(0, 7)}.xlsx`);
   }
 
@@ -630,6 +681,7 @@ export class ExcelService {
     sheet.addRow([`KARTA: ${formatMoney(data.card)}`]);
     sheet.addRow([`TERMINAL: ${formatMoney(data.terminal)}`]);
     sheet.addRow([`JAMI QARZDORLIK: ${formatMoney(data.unpaid)}`]);
+    this.departedRefundsBlock(sheet, data.departedRefunds);
     return this.file(wb, `Yotoqxona_Tolovlar${fx}_${date.slice(0, 7)}.xlsx`);
   }
 }

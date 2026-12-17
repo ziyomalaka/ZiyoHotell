@@ -9,6 +9,7 @@ const nav = [
   { href: "/admin/stays", label: "Kirish / Chiqish", short: "Kirish", icon: "door" },
   { href: "/admin/payments", label: "To‘lovlar", icon: "pay" },
   { href: "/admin/reports", label: "Hisobotlar", short: "Hisobot", icon: "chart" },
+  { href: "/admin/refunds", label: "Chiqib ketganlar qaytimi", short: "Qaytim", icon: "refund" },
   { href: "/admin/settings", label: "Tizim nazorati", short: "Tizim", icon: "cog" },
 ];
 

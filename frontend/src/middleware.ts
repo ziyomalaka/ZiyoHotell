@@ -8,7 +8,7 @@ function secret() {
 }
 
 const knownRoles = new Set<string>([ROLES.SYSTEM_ADMIN, ROLES.RECEPTION, ROLES.MANAGER, ROLES.SUPERVISOR]);
-const receptionPages = ["/register", "/customers", "/rooms", "/stays", "/payments", "/reports"];
+const receptionPages = ["/register", "/customers", "/rooms", "/stays", "/payments", "/reports", "/refunds"];
 
 async function sessionFrom(req: NextRequest) {
   const token = req.cookies.get(COOKIE_NAME)?.value || req.cookies.get("zh_access")?.value;

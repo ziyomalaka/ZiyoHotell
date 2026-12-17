@@ -234,6 +234,13 @@ export class AdminController {
     return this.reports.customersReport(from, to, undefined, undefined, floor);
   }
 
+  @Get('refunds')
+  @Permissions('payments.view')
+  @ApiOperation({ summary: 'Qaytimlar: oxirgi 40 kunda chiqib ketgan mijozlarga qaytarilgan pul' })
+  refunds(@Query('floor') floor?: string) {
+    return this.reports.refundPanel(floor ? Number(floor) : undefined);
+  }
+
   @Get('reports/export/excel')
   @Permissions('reports.export')
   async excelExport(

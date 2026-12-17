@@ -7,12 +7,15 @@ import { api } from "@/lib/api";
 import { EmptyState } from "@/components/EmptyState";
 import { SectorFilter } from "@/components/SectorFilter";
 import { PaginationBar } from "@/components/PaginationBar";
+import { FrozenMark } from "@/components/FrozenMark";
 import { daysLeftLabel, dueTone, sectorLabel } from "@/lib/format";
 
 type Row = {
   id: string;
   fullName: string;
   daysLeft?: number | null;
+  /** Bugun muzlatilgan bo‘lsa — qor parchasi chiqadi. */
+  frozen?: { startDate: string; endDate: string } | null;
   occupancy?: {
     stay: { room: { number: string; floor: number; sector?: { number: number; name: string } | null } };
   } | null;
@@ -71,6 +74,7 @@ export default function ReceptionCustomersPage() {
                     <Link href={`/customers/${r.id}`} onClick={(e) => e.stopPropagation()} className="font-medium text-navy hover:underline">
                       {r.fullName}
                     </Link>
+                    <FrozenMark freeze={r.frozen} className="ml-1.5" />
                     {tone ? <span className={`ml-2 text-xs font-semibold ${tone.text}`}>{daysLeftLabel(r.daysLeft)}</span> : null}
                   </td>
                   <td>

@@ -113,7 +113,7 @@ export default function ManagerReportsPage() {
 
       {tab === "movement" ? (
         <div className="mt-5">
-          <MovementTable data={movement} />
+          <MovementTable data={movement} scope="manager" />
         </div>
       ) : null}
 

@@ -4,7 +4,8 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AppError, required } from '../common/errors';
 import { addDays, dayEnd, dayStart, parseDate, todayISO } from '../common/datetime';
 import { genderWord, roomGender } from '../common/gender';
-import { cashCardTotals, checkoutDate, DAILY_STAY_PRICE, daysForAmount, INCOME_STATUSES, livePaymentWhere, netIncome, paymentPeriod, PaymentMethod, periodInfo, refundableAmount, revertPeriod, signedAmount, STAY_TYPES, type StayType } from '../common/billing';
+import { activeFreeze, cashCardTotals, checkoutDate, DAILY_STAY_PRICE, daysForAmount, frozenDueDate, INCOME_STATUSES, livePaymentWhere, netIncome, paymentPeriod, PaymentMethod, periodInfo, refundableAmount, revertPeriod, signedAmount, stayedDaysBetween, STAY_TYPES, type StayType } from '../common/billing';
+import { frozenSelect, syncFrozenDue } from '../common/freeze';
 import { normalizeMigrantPassportId, normalizePassportId } from '../common/passport';
 import { normalizePhone } from '../common/phone';
 
@@ -65,6 +66,7 @@ export class ReceptionService implements OnModuleInit {
           orderBy: { createdAt: 'asc' },
           select: { id: true, paidAt: true, days: true, coversFrom: true, coversTo: true },
         },
+        freezes: { select: { startDate: true, endDate: true } },
       },
     });
     let paymentsFixed = 0;
@@ -92,7 +94,8 @@ export class ReceptionService implements OnModuleInit {
         }
         already += days;
       }
-      const paidUntil = already ? addDays(origin, already) : origin;
+      // Muzlatilgan kunlar muddatni suradi (to‘lov davrlari esa muzlatishsiz hisob kunlarida qoladi).
+      const paidUntil = frozenDueDate(already ? addDays(origin, already) : origin, stay.freezes);
       if (stay.paidDays !== already || !sameDay(stay.paidUntil, paidUntil)) {
         await this.prisma.stay.update({
           where: { id: stay.id },
@@ -384,12 +387,13 @@ export class ReceptionService implements OnModuleInit {
           select: { status: true, amount: true, days: true, coversFrom: true, coversTo: true, paidAt: true },
           orderBy: { paidAt: 'desc' },
         },
+        freezes: { select: { startDate: true, endDate: true } },
       },
     });
     if (!stay || stay.status !== 'ACTIVE') throw new AppError('Mijoz hozir yotoqxonada faol emas.');
     const day = this.checkoutDay(at);
     const info = periodInfo(stay, day);
-    const refund = refundableAmount(stay.payments, day);
+    const refund = refundableAmount(stay.payments, day, stay.startDate, stay.freezes);
     const last = stay.payments.find((p) => p.status === 'PAID');
     return {
       checkoutDate: todayISO(day),
@@ -397,6 +401,13 @@ export class ReceptionService implements OnModuleInit {
       remainingDays: Math.max(0, info.daysLeft ?? 0),
       refundableDays: refund.days,
       refundable: refund.amount,
+      // Qaytim qanday hisoblangani: turgan kunlar × 55 000, to‘langan summadan ayiriladi.
+      stayedDays: refund.stayedDays,
+      // Muzlatilgan kunlar turgan kunlarga qo‘shilmaydi.
+      frozenDays: refund.frozenDays,
+      dayPrice: refund.dayPrice,
+      charged: refund.charged,
+      paid: refund.paid,
       lastPaidAt: last?.paidAt ?? null,
       lastPaidAmount: last?.amount ?? null,
     };
@@ -421,6 +432,7 @@ export class ReceptionService implements OnModuleInit {
             where: { status: { in: ['PAID', 'REFUND'] } },
             select: { status: true, amount: true, days: true, coversFrom: true, coversTo: true },
           },
+          freezes: { select: { startDate: true, endDate: true } },
         },
       });
       if (!stay || stay.status !== 'ACTIVE' || !stay.occupancy) {
@@ -433,7 +445,7 @@ export class ReceptionService implements OnModuleInit {
       let refund: { amount: number; method: string } | null = null;
       if (input.refund) {
         const day = this.checkoutDay(input.at);
-        const computed = refundableAmount(stay.payments, day).amount;
+        const computed = refundableAmount(stay.payments, day, stay.startDate, stay.freezes).amount;
         const amount = Math.trunc(Number(input.refundAmount ?? computed));
         const netPaid = stay.payments.reduce((acc, p) => acc + signedAmount(p), 0);
         if (!(amount > 0)) throw new AppError('Qaytariladigan summa yo‘q.', 400, 'NOTHING_TO_REFUND');
@@ -528,7 +540,7 @@ export class ReceptionService implements OnModuleInit {
       }
       const stay = await tx.stay.findUnique({
         where: { id: input.stayId },
-        include: { customer: true, room: true, bed: true },
+        include: { customer: true, room: true, bed: true, freezes: { select: { startDate: true, endDate: true } } },
       });
       if (!stay) throw new AppError('Mijoz topilmadi.');
       const paidAmount = stay.paidAmount + amount;
@@ -577,7 +589,12 @@ export class ReceptionService implements OnModuleInit {
       });
       await tx.stay.update({
         where: { id: stay.id },
-        data: { paidAmount, paidUntil: period.to, paidDays: stay.paidDays + period.days },
+        // Muzlatilgan mijozda yangi muddat muzlatilgan kunlarga suriladi.
+        data: {
+          paidAmount,
+          paidUntil: stay.freezes.length ? frozenDueDate(period.to, stay.freezes) : period.to,
+          paidDays: stay.paidDays + period.days,
+        },
       });
       // Ro‘yxatga olishda "To‘lamadi" deb yozilgan qator faqat qarz belgisi (kassaga ta’sir qilmaydi).
       // To‘lov kelgach u yopiladi: aks holda mijoz to‘lagandan keyin ham ro‘yxatda "To‘lamadi" bo‘lib qoladi.
@@ -609,6 +626,8 @@ export class ReceptionService implements OnModuleInit {
         const stay = await tx.stay.findUniqueOrThrow({ where: { id: payment.stayId } });
         // Bekor qilingan to'lov bergan kunlar ham muddatdan qaytarib olinadi.
         await tx.stay.update({ where: { id: stay.id }, data: revertPeriod(stay, payment) });
+        // Muzlatilgan mijozda muddat muzlatishlar bilan qayta hisoblanadi.
+        if (await tx.freeze.count({ where: { stayId: stay.id } })) await syncFrozenDue(tx, stay.id);
       }
       await tx.auditLog.create({
         data: { userId, action: 'PAYMENT_CANCEL', entity: 'Payment', entityId: paymentId, meta: JSON.stringify({ reason }) },
@@ -653,7 +672,9 @@ export class ReceptionService implements OnModuleInit {
         take: opts.pageSize,
         orderBy: { createdAt: 'desc' },
         include: {
-          occupancy: { include: { stay: { include: { room: { include: { sector: true } }, bed: true } } } },
+          occupancy: {
+            include: { stay: { include: { room: { include: { sector: true } }, bed: true, freezes: { select: frozenSelect } } } },
+          },
           stays: { include: { room: { include: { sector: true } }, bed: true }, orderBy: { createdAt: 'desc' }, take: 1 },
         },
       }),
@@ -676,6 +697,8 @@ export class ReceptionService implements OnModuleInit {
           // Ro'yxatda muddati yaqin (sariq) va o'tgan (qizil) mijozlarni ajratish uchun.
           daysLeft: live ? periodInfo(live).daysLeft : null,
           payStatus: !stay ? 'UNPAID' : stay.paidAmount > 0 ? 'PAID' : 'UNPAID',
+          // Bugun muzlatilgan bo‘lsa — ro‘yxatda qor parchasi belgisi uchun.
+          frozen: live ? activeFreeze(live.freezes) : null,
           occupancy: stay
             ? {
                 stay: {
@@ -874,7 +897,17 @@ export class ReceptionService implements OnModuleInit {
       where: { id, deletedAt: null },
       include: {
         createdBy: { select: { fullName: true } },
-        occupancy: { include: { stay: { include: { room: { include: { sector: true } }, bed: true } } } },
+        occupancy: {
+          include: {
+            stay: {
+              include: {
+                room: { include: { sector: true } },
+                bed: true,
+                freezes: { orderBy: { startDate: 'asc' }, include: { createdBy: { select: { fullName: true } } } },
+              },
+            },
+          },
+        },
         stays: {
           include: { room: { include: { sector: true } }, bed: true, checkLogs: { orderBy: { at: 'asc' } } },
           orderBy: { createdAt: 'desc' },
@@ -894,9 +927,94 @@ export class ReceptionService implements OnModuleInit {
       ...customer,
       payments,
       paid: netIncome(payments),
-      // Profil sahifasi uchun: joriy yashashning to'lov muddati va qolgan kunlari.
-      current: current ? { ...current, ...periodInfo(current) } : null,
+      // Profil sahifasi uchun: joriy yashashning to'lov muddati, qolgan kunlari va muzlatishlari.
+      current: current
+        ? {
+            ...current,
+            ...periodInfo(current),
+            freezes: current.freezes.map((f) => ({ ...f, days: stayedDaysBetween(f.startDate, f.endDate) })),
+            frozen: activeFreeze(current.freezes),
+          }
+        : null,
     };
+  }
+
+  /**
+   * Muzlatish qo‘yish: shu kunlar oralig‘ida mijozning to‘lovi hisoblanmaydi — to‘lov muddati suriladi.
+   * Tugash kuni kirmaydi (shu kundan hisob davom etadi): 20.12–30.12 = 10 kun.
+   */
+  async addFreeze(stayId: string, input: { startDate: string; endDate: string; note?: string }, userId: string) {
+    required({ stayId, startDate: input.startDate, endDate: input.endDate });
+    const iso = /^\d{4}-\d{2}-\d{2}$/;
+    if (!iso.test(input.startDate) || !iso.test(input.endDate)) {
+      throw new AppError('Muzlatish sanalarini to‘g‘ri kiriting.', 400, 'FREEZE_INVALID');
+    }
+    const startDate = parseDate(input.startDate);
+    const endDate = parseDate(input.endDate);
+    if (endDate <= startDate) {
+      throw new AppError('Tugash sanasi boshlanish sanasidan keyin bo‘lishi kerak.', 400, 'FREEZE_INVALID');
+    }
+    return this.prisma.$transaction(async (tx) => {
+      // To‘lov bilan bir xil qulf: muddat bir vaqtda ikki joydan yozilmasin.
+      await tx.$queryRaw`SELECT id FROM "Stay" WHERE id = ${stayId} FOR UPDATE`;
+      const stay = await tx.stay.findUnique({ where: { id: stayId }, include: { freezes: true } });
+      if (!stay || stay.status !== 'ACTIVE') throw new AppError('Mijoz hozir yotoqxonada faol emas.', 409, 'STAY_NOT_ACTIVE');
+      if (startDate < parseDate(todayISO(stay.startDate))) {
+        throw new AppError('Muzlatish kirish sanasidan oldin boshlanmaydi.', 400, 'FREEZE_BEFORE_START');
+      }
+      const overlap = stay.freezes.find((f) => f.startDate < endDate && startDate < f.endDate);
+      if (overlap) {
+        throw new AppError(
+          `Bu kunlar oldingi muzlatish bilan ustma-ust tushadi (${todayISO(overlap.startDate)} – ${todayISO(overlap.endDate)}).`,
+          409,
+          'FREEZE_OVERLAP',
+        );
+      }
+      const freeze = await tx.freeze.create({
+        data: { stayId, startDate, endDate, note: input.note?.trim() || null, createdById: userId },
+      });
+      const paidUntil = await syncFrozenDue(tx, stayId);
+      await tx.auditLog.create({
+        data: {
+          userId,
+          action: 'FREEZE_CREATE',
+          entity: 'Freeze',
+          entityId: freeze.id,
+          meta: JSON.stringify({ stayId, customerId: stay.customerId, from: input.startDate, to: input.endDate }),
+        },
+      });
+      return { ...freeze, days: stayedDaysBetween(startDate, endDate), paidUntil };
+    });
+  }
+
+  /** Muzlatishni olib tashlash: muddat muzlatishsiz qayta hisoblanadi. */
+  async deleteFreeze(id: string, userId: string) {
+    return this.prisma.$transaction(async (tx) => {
+      const target = await tx.freeze.findUnique({ where: { id }, select: { stayId: true } });
+      if (!target) throw new AppError('Muzlatish topilmadi.', 404, 'NOT_FOUND');
+      await tx.$queryRaw`SELECT id FROM "Stay" WHERE id = ${target.stayId} FOR UPDATE`;
+      const freeze = await tx.freeze.findUniqueOrThrow({ where: { id }, include: { stay: { select: { status: true, customerId: true } } } });
+      if (freeze.stay.status !== 'ACTIVE') {
+        throw new AppError('Chiqib ketgan mijozning muzlatishini o‘zgartirib bo‘lmaydi.', 409, 'STAY_NOT_ACTIVE');
+      }
+      await tx.freeze.delete({ where: { id } });
+      const paidUntil = await syncFrozenDue(tx, freeze.stayId);
+      await tx.auditLog.create({
+        data: {
+          userId,
+          action: 'FREEZE_DELETE',
+          entity: 'Freeze',
+          entityId: id,
+          meta: JSON.stringify({
+            stayId: freeze.stayId,
+            customerId: freeze.stay.customerId,
+            from: todayISO(freeze.startDate),
+            to: todayISO(freeze.endDate),
+          }),
+        },
+      });
+      return { deleted: true, id, paidUntil };
+    });
   }
 
   async roomBeds(id: string) {
@@ -954,7 +1072,13 @@ export class ReceptionService implements OnModuleInit {
       this.prisma.stay.count({ where }),
       this.prisma.stay.findMany({
         where,
-        include: { customer: true, room: true, bed: true, checkLogs: { orderBy: { at: 'desc' } } },
+        include: {
+          customer: true,
+          room: true,
+          bed: true,
+          checkLogs: { orderBy: { at: 'desc' } },
+          freezes: { select: { id: true, startDate: true, endDate: true } },
+        },
         orderBy: { startDate: 'desc' },
         skip: opts.skip,
         take: opts.pageSize,
@@ -964,7 +1088,8 @@ export class ReceptionService implements OnModuleInit {
       total,
       page: opts.page,
       pageSize: opts.pageSize,
-      rows: rows.map((s) => ({ ...s, ...periodInfo(s) })),
+      // frozen — bugun muzlatilgan bo‘lsa, o‘sha muzlatish (ro‘yxatda "Muzlatilgan" belgisi uchun).
+      rows: rows.map((s) => ({ ...s, ...periodInfo(s), frozen: activeFreeze(s.freezes) })),
       meta: { page: opts.page, limit: opts.pageSize, total, totalPages: Math.ceil(total / opts.pageSize) || 1 },
     };
   }

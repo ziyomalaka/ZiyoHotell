@@ -8,6 +8,7 @@ const nav = [
   { href: "/manager/payments/daily", label: "Kunlik to‘lovlar", short: "Kunlik", icon: "pay" },
   { href: "/manager/payments/monthly", label: "Oylik to‘lovlar", short: "Oylik", icon: "chart" },
   { href: "/manager/reports", label: "Hisobotlar", short: "Hisobot", icon: "chart" },
+  { href: "/manager/refunds", label: "Chiqib ketganlar qaytimi", short: "Qaytim", icon: "refund" },
 ];
 
 export function ManagerShell({ children, user }: { children: React.ReactNode; user: SessionUser }) {

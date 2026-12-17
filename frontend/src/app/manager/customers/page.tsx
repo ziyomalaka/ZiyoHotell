@@ -6,6 +6,7 @@ import { EmptyState } from "@/components/EmptyState";
 import { SectorFilter } from "@/components/SectorFilter";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StatusBadge } from "@/components/StatusBadge";
+import { FrozenMark } from "@/components/FrozenMark";
 import {
   customerGenderLabel,
   dash,
@@ -31,6 +32,8 @@ type Row = {
   type: string;
   payStatus: string;
   status: string;
+  /** Bugun muzlatilgan bo‘lsa — qor parchasi chiqadi. */
+  frozen?: { startDate: string; endDate: string } | null;
 };
 
 export default function ManagerCustomersPage() {
@@ -108,7 +111,10 @@ export default function ManagerCustomersPage() {
           <tbody>
             {data.rows.map((r) => (
               <tr key={r.id}>
-                <td>{r.fullName}</td>
+                <td>
+                  {r.fullName}
+                  <FrozenMark freeze={r.frozen} className="ml-1.5" />
+                </td>
                 <td>{displayUzPhone(r.phone)}</td>
                 <td>{dash(r.passportId)}</td>
                 <td>{formatDate(r.birthDate)}</td>
@@ -130,7 +136,10 @@ export default function ManagerCustomersPage() {
         {data.rows.map((r) => (
           <article key={r.id} className="mgr-list-card">
             <div className="mb-2 flex items-start justify-between gap-2">
-              <p className="font-semibold text-navy">{r.fullName}</p>
+              <p className="font-semibold text-navy">
+                {r.fullName}
+                <FrozenMark freeze={r.frozen} className="ml-1.5" />
+              </p>
               <StatusBadge value={r.payStatus === "PAID" ? "PAID" : "UNPAID"} label={payStatusLabel(r.payStatus)} />
             </div>
             <div className="mgr-kv">

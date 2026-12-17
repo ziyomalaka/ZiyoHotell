@@ -6,15 +6,25 @@ import { EmptyState } from "@/components/EmptyState";
 import { SectorFilter } from "@/components/SectorFilter";
 import { PaginationBar } from "@/components/PaginationBar";
 import { StatusBadge } from "@/components/StatusBadge";
+import { FrozenMark } from "@/components/FrozenMark";
 import { checkoutDate, dash, displayUzPhone, daysLeftLabel, floorLabel, formatDate, formatMoney, methodLabel, PAYMENT_METHOD_OPTIONS, payStatusLabel, stayTypeLabel, todayISO } from "@/lib/format";
 
-/** Chiqarish oldidan: foydalanilmagan kunlar va qaytarilishi mumkin bo‘lgan summa. */
+/**
+ * Chiqarish oldidan: foydalanilmagan kunlar va qaytarilishi mumkin bo‘lgan summa.
+ * Qaytim = to‘lagani − turgan kunlar × kunlik narx (55 000).
+ */
 type Preview = {
   checkoutDate: string;
   dueDate?: string | null;
   remainingDays: number;
   refundableDays: number;
   refundable: number;
+  stayedDays: number;
+  /** Muzlatilgan kunlar — turgan kunlarga qo‘shilmagan. */
+  frozenDays?: number;
+  dayPrice: number;
+  charged: number;
+  paid: number;
 };
 
 type Stay = {
@@ -32,6 +42,8 @@ type Stay = {
   daysLeft?: number | null;
   overdue?: boolean;
   dueSoon?: boolean;
+  /** Bugun muzlatilgan bo‘lsa — o‘sha muzlatish. */
+  frozen?: { startDate: string; endDate: string } | null;
   customer: { fullName: string; phone: string; passportId?: string; birthDate?: string | null };
   room: { number: string; floor: number };
   bed: { number: number };
@@ -164,7 +176,10 @@ export default function StaysPage() {
           <tbody>
             {data.rows.map((row) => (
               <tr key={row.id} className={row.overdue ? "bg-[#f8ecec]" : row.dueSoon ? "bg-[#f8f3e8]" : undefined}>
-                <td>{row.customer.fullName}</td>
+                <td>
+                  {row.customer.fullName}
+                  <FrozenMark freeze={row.frozen} className="ml-1.5" />
+                </td>
                 <td>{displayUzPhone(row.customer.phone)}</td>
                 <td>{dash(row.customer.passportId)}</td>
                 <td>{formatDate(row.customer.birthDate)}</td>
@@ -183,6 +198,11 @@ export default function StaysPage() {
                   {row.paidDaysLabel || "—"}
                   {row.dueDate ? ` · ${formatDate(row.dueDate)}` : ""}
                   {row.daysLeft != null ? ` · ${daysLeftLabel(row.daysLeft)}` : ""}
+                  {row.frozen ? (
+                    <span className="mt-1 block text-xs font-semibold text-royal">
+                      Muzlatilgan · {formatDate(row.frozen.endDate)} gacha
+                    </span>
+                  ) : null}
                 </td>
                 <td>{formatDate(checkoutDate(row))}</td>
                 <td>
@@ -219,13 +239,19 @@ export default function StaysPage() {
               />
             </label>
 
-            {needsChoice && preview ? (
+            {preview && preview.remainingDays > 0 ? (
               <div className="mt-4 rounded-lg border border-[#e6d3a3] bg-[#f8f3e8] p-3 text-sm">
                 <p className="font-medium text-navy">
                   Yashash muddati tugamagan: {preview.remainingDays} kun qoldi
                   {preview.dueDate ? ` (to‘langan muddat ${formatDate(preview.dueDate)} gacha)` : ""}.
                 </p>
-                <p className="mt-1 text-navy">To‘lov qaytariladimi?</p>
+                <RefundBreakdown preview={preview} />
+              </div>
+            ) : null}
+
+            {needsChoice && preview ? (
+              <div className="mt-3 rounded-lg border border-[#e6d3a3] bg-[#f8f3e8] p-3 text-sm">
+                <p className="text-navy">To‘lov qaytariladimi?</p>
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   <button
                     type="button"
@@ -246,9 +272,9 @@ export default function StaysPage() {
                   <div className="mt-3 space-y-3">
                     <p className="rounded-md bg-[#f8ecec] px-3 py-2 font-semibold text-[#9b3b3b]">
                       Qaytim: {formatMoney(Number(refundAmount) || 0)} — mijozga qaytaring.
-                      <span className="mt-0.5 block text-xs font-normal">
-                        {preview.refundableDays} kun foydalanilmagan. Hisoblangan: {formatMoney(preview.refundable)}.
-                      </span>
+                      {Number(refundAmount) !== preview.refundable ? (
+                        <span className="mt-0.5 block text-xs font-normal">Hisoblangan: {formatMoney(preview.refundable)}.</span>
+                      ) : null}
                     </p>
                     <label className="block font-medium text-navy">
                       Qaytim summasi
@@ -297,5 +323,40 @@ export default function StaysPage() {
         </div>
       ) : null}
     </div>
+  );
+}
+
+/** Qaytim qanday hisoblangani: turgan kunlar × 55 000, to‘langan summadan ayirilib, qolgani qaytariladi. */
+function RefundBreakdown({ preview }: { preview: Preview }) {
+  return (
+    <dl className="mt-3 space-y-1 rounded-md bg-card px-3 py-2 text-navy">
+      <div className="flex justify-between gap-3">
+        <dt>Turgan kunlari</dt>
+        <dd className="tabular">{preview.stayedDays} kun</dd>
+      </div>
+      {preview.frozenDays ? (
+        <div className="flex justify-between gap-3 text-muted">
+          <dt>Muzlatilgan (hisoblanmaydi)</dt>
+          <dd className="tabular">{preview.frozenDays} kun</dd>
+        </div>
+      ) : null}
+      <div className="flex justify-between gap-3">
+        <dt>
+          Kuniga {formatMoney(preview.dayPrice)} × {preview.stayedDays}
+        </dt>
+        <dd className="tabular whitespace-nowrap">{formatMoney(preview.charged)}</dd>
+      </div>
+      <div className="flex justify-between gap-3">
+        <dt>To‘lagan</dt>
+        <dd className="tabular whitespace-nowrap">{formatMoney(preview.paid)}</dd>
+      </div>
+      <div className="flex justify-between gap-3 border-t border-line pt-1 font-semibold">
+        <dt>Qaytim</dt>
+        <dd className="tabular whitespace-nowrap">{formatMoney(preview.refundable)}</dd>
+      </div>
+      {!preview.refundable ? (
+        <p className="pt-1 text-xs text-muted">Turgan kunlari to‘lagan summasidan ko‘p — qaytim yo‘q.</p>
+      ) : null}
+    </dl>
   );
 }

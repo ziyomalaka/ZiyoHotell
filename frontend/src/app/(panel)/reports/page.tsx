@@ -7,6 +7,7 @@ import { ExportExcelButton } from "@/components/ExportExcelButton";
 import { SectorFilter } from "@/components/SectorFilter";
 import { MovementTable, MOVEMENT_VIEWS, type MovementData, type MovementView } from "@/components/MovementTable";
 import { PaymentDueTable, type PaymentDueData } from "@/components/PaymentDueTable";
+import { DepartedRefundsCard, type RefundData } from "@/components/RefundsPanel";
 import {
   checkoutDate,
   customerGenderLabel,
@@ -57,6 +58,8 @@ type PayRep = {
   /** Chiqishda mijozga qaytarilgan pul (tushumdan ayirilgan). */
   refund?: number;
   refundCount?: number;
+  /** Chiqib ketgan mijozlarga qaytarilgan pul (oxirgi 40 kun) — tushumga kirmaydi. */
+  departedRefunds?: RefundData;
 };
 
 /** Kunlik tushum: bugungi to‘lovlar va naqd/karta/terminal jamlari. */
@@ -189,7 +192,7 @@ export default function ReportsPage() {
 
       {tab === "movement" ? (
         <div className="mt-5">
-          <MovementTable data={movement} />
+          <MovementTable data={movement} scope="reception" />
         </div>
       ) : null}
 
@@ -237,6 +240,7 @@ export default function ReportsPage() {
                 {(customers?.rows || []).filter((r) => r.type === "MIGRANT").length} ta mijoz · {payments?.migrantCount || 0} ta to‘lov
               </span>
             </div>
+            <DepartedRefundsCard data={payments?.departedRefunds} scope="reception" className="col-span-2 lg:col-span-3" />
           </div>
 
           <div className="mt-5 overflow-x-auto">
@@ -337,6 +341,7 @@ function DailyIncome({ data }: { data: DailyRep | null }) {
           <p className="mt-1 text-[11px] normal-case tracking-normal text-muted">{data?.migrantCount || 0} ta to‘lov</p>
         </div>
       </div>
+      <DepartedRefundsCard data={data?.departedRefunds} scope="reception" />
       <p className="text-xs text-muted">50/50 to‘lovlar yarmi naqdga, yarmi kartaga qo‘shib hisoblangan.</p>
 
       <div className="overflow-x-auto">

@@ -108,30 +108,102 @@ export function cashCardTotals(rows: { method?: string | null; amount: number; s
 }
 
 /**
- * Chiqishda qaytariladigan summa: har bir to‘lov yopgan davrning chiqish kunidan keyingi
- * (foydalanilmagan) kunlari shu to‘lovning kunlik narxi bo‘yicha qaytariladi.
- * Masalan: 750 000 = 30 kun, 10 kun yashab chiqsa — 20 kun × 25 000 = 500 000.
+ * Muddatidan oldin chiqib ketgan mijozning turgan har bir kuni shu narxda hisoblanadi
+ * (oylik chegirma — kuniga 25 000 — faqat muddatini to‘liq yashaganlarga).
+ */
+export const EARLY_CHECKOUT_DAY_PRICE = 55_000;
+
+/** "Qaytimlar" panelida yozuv chiqib ketgan kundan boshlab shuncha kun ko‘rinadi, keyin ro‘yxatdan chiqadi. */
+export const REFUND_PANEL_DAYS = 40;
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Kirishdan chiqishgacha necha kun turgani (Toshkent kalendar kuni bo‘yicha). */
+export function stayedDaysBetween(startDate: Date, endDate: Date) {
+  return Math.max(0, Math.round((asDay(endDate).getTime() - asDay(startDate).getTime()) / DAY_MS));
+}
+
+/** Muzlatish oralig‘i: boshlanish kuni kiradi, tugash kuni kirmaydi — shu kundan hisob yana davom etadi. */
+export type FreezeSpan = { startDate: Date; endDate: Date };
+
+/** [from, to) oralig‘iga to‘g‘ri keladigan muzlatilgan kunlar soni. */
+export function frozenDaysBetween(freezes: FreezeSpan[], from: Date, to: Date) {
+  const a = asDay(from).getTime();
+  const b = asDay(to).getTime();
+  let sum = 0;
+  for (const f of freezes) {
+    const s = Math.max(a, asDay(f.startDate).getTime());
+    const e = Math.min(b, asDay(f.endDate).getTime());
+    if (e > s) sum += Math.round((e - s) / DAY_MS);
+  }
+  return sum;
+}
+
+/**
+ * Muzlatishni hisobga olgan to‘lov muddati. `baseDue` — kirish + to‘langan kunlar (muzlatishsiz).
+ * To‘langan muddat ichida boshlangan muzlatish muddatni to‘liq uzunligiga suradi: 14.01 gacha to‘lagan
+ * mijoz 20.12–30.12 muzlatilsa, muddati 24.01. Muddat o‘tib ketgandan keyin boshlangan muzlatish
+ * faqat o‘tgan kunlari bo‘yicha suradi — qarzdor mijozning kechikkan kunlari muzlatilgan kunlarda ko‘paymaydi.
+ */
+export function frozenDueDate(baseDue: Date, freezes: FreezeSpan[], today: Date = new Date()) {
+  let due = asDay(baseDue).getTime();
+  const now = asDay(today).getTime();
+  const sorted = [...freezes].sort((x, y) => x.startDate.getTime() - y.startDate.getTime());
+  for (const f of sorted) {
+    const from = asDay(f.startDate).getTime();
+    const to = asDay(f.endDate).getTime();
+    if (to <= from) continue;
+    if (from < due) due += to - from;
+    else if (from < now) due += Math.min(to, now) - from;
+  }
+  return new Date(due);
+}
+
+/** Bugun muzlatilgan bo‘lsa — o‘sha muzlatish (aks holda null). */
+export function activeFreeze<T extends FreezeSpan>(freezes: T[], today: Date = new Date()) {
+  const now = asDay(today).getTime();
+  return freezes.find((f) => asDay(f.startDate).getTime() <= now && now < asDay(f.endDate).getTime()) ?? null;
+}
+
+/**
+ * Chiqishda qaytariladigan summa (qaytim). To‘langan muddat tugamagan bo‘lsa:
+ * turgan kunlar kuniga 55 000 dan hisoblanadi, mijoz to‘lagan summadan ayiriladi, qolgani qaytariladi.
+ * Masalan: 750 000 to‘lab 10 kun turdi — 10 × 55 000 = 550 000, qaytim 200 000.
+ * Qaytim foydalanilmagan kunlar qiymatidan (to‘lovning o‘z narxida) oshmaydi; muddat tugagan bo‘lsa qaytim yo‘q.
+ * Muzlatilgan kunlar turgan kunlarga qo‘shilmaydi (ular uchun to‘lov hisoblanmaydi).
  */
 export function refundableAmount(
   payments: { status: string; amount: number; days: number; coversFrom: Date | null; coversTo: Date | null }[],
   checkoutDay: Date,
+  startDate: Date,
+  freezes: FreezeSpan[] = [],
 ) {
-  const day = 24 * 60 * 60 * 1000;
-  const out = Date.UTC(checkoutDay.getUTCFullYear(), checkoutDay.getUTCMonth(), checkoutDay.getUTCDate());
-  let amount = 0;
+  // To‘lov davrlari (coversFrom/coversTo) muzlatishsiz hisob kunlarida yozilgan:
+  // chiqish kuni ham shu hisobga keltiriladi — muzlatilgan kunlar ayiriladi.
+  const frozenDays = frozenDaysBetween(freezes, startDate, checkoutDay);
+  const out = dateOnly(checkoutDay) - frozenDays * DAY_MS;
+  let unusedValue = 0;
   let days = 0;
+  let paid = 0;
+  let refunded = 0;
   for (const p of payments) {
-    if (p.status !== 'PAID' || !p.days || !p.coversFrom || !p.coversTo) continue;
-    const from = Date.UTC(p.coversFrom.getUTCFullYear(), p.coversFrom.getUTCMonth(), p.coversFrom.getUTCDate());
-    const to = Date.UTC(p.coversTo.getUTCFullYear(), p.coversTo.getUTCMonth(), p.coversTo.getUTCDate());
-    const unused = Math.min(p.days, Math.max(0, Math.round((to - Math.max(out, from)) / day)));
+    if (p.status === 'REFUND') refunded += p.amount;
+    if (p.status !== 'PAID') continue;
+    paid += p.amount;
+    if (!p.days || !p.coversFrom || !p.coversTo) continue;
+    const from = dateOnly(p.coversFrom);
+    const to = dateOnly(p.coversTo);
+    const unused = Math.min(p.days, Math.max(0, Math.round((to - Math.max(out, from)) / DAY_MS)));
     if (!unused) continue;
     days += unused;
-    amount += Math.round((p.amount * unused) / p.days);
+    unusedValue += Math.round((p.amount * unused) / p.days);
   }
+  const stayedDays = Math.max(0, stayedDaysBetween(startDate, checkoutDay) - frozenDays);
+  const charged = stayedDays * EARLY_CHECKOUT_DAY_PRICE;
   // Oldin qaytarilgan summa ayiriladi: bir yashash uchun ikki marta qaytim berilmaydi.
-  const refunded = payments.filter((p) => p.status === 'REFUND').reduce((acc, p) => acc + p.amount, 0);
-  return { days, amount: Math.max(0, amount - refunded) };
+  const netPaid = paid - refunded;
+  const amount = days ? Math.max(0, Math.min(unusedValue - refunded, netPaid - charged)) : 0;
+  return { days, stayedDays, frozenDays, dayPrice: EARLY_CHECKOUT_DAY_PRICE, charged, paid: netPaid, amount };
 }
 
 /** Oylik narxdan kunlik tarif: 750 000 / 30 = 25 000. */

@@ -1,6 +1,6 @@
 import { paymentStatusFromAmounts, stayDebt } from './datetime';
 import { homePath, normalizeRole } from './roles';
-import { capacityMonthlyPrice, cashCardTotals, checkoutDate, daysForAmount, describeDays, netIncome, paymentPeriod, refundableAmount } from './billing';
+import { activeFreeze, capacityMonthlyPrice, cashCardTotals, checkoutDate, daysForAmount, describeDays, frozenDaysBetween, frozenDueDate, netIncome, paymentPeriod, refundableAmount } from './billing';
 
 describe('money source of truth', () => {
   it('UNPAID when paid is 0', () => {
@@ -131,21 +131,43 @@ describe('checkout refund', () => {
     coversTo: day(to),
   });
 
-  it('returns unused days of a monthly payment', () => {
-    // 750 000 = 30 kun, 10 kun yashab chiqdi: 20 kun x 25 000.
-    const r = refundableAmount([pay(750000, 30, '2026-11-01', '2026-12-01')], day('2026-11-11'));
-    expect(r).toEqual({ days: 20, amount: 500000 });
+  it('charges the days stayed at 55 000 and returns the rest', () => {
+    // 750 000 to'lab 10 kun turdi: 10 x 55 000 = 550 000 ushlab qolinadi, qaytim 200 000.
+    const r = refundableAmount([pay(750000, 30, '2026-11-01', '2026-12-01')], day('2026-11-11'), day('2026-11-01'));
+    expect(r).toEqual({ days: 20, stayedDays: 10, frozenDays: 0, dayPrice: 55000, charged: 550000, paid: 750000, amount: 200000 });
   });
 
-  it('counts prepaid periods and subtracts earlier refunds', () => {
+  it('does not charge frozen days', () => {
+    // 15 kun o'tdi, shundan 5 kuni muzlatilgan: 10 x 55 000 hisoblanadi, qaytim 200 000.
+    const freezes = [{ startDate: day('2026-11-05'), endDate: day('2026-11-10') }];
+    const r = refundableAmount([pay(750000, 30, '2026-11-01', '2026-12-01')], day('2026-11-16'), day('2026-11-01'), freezes);
+    expect(r).toMatchObject({ days: 20, stayedDays: 10, frozenDays: 5, amount: 200000 });
+  });
+
+  it('counts every payment of the stay and subtracts earlier refunds', () => {
     const payments = [pay(750000, 30, '2026-11-01', '2026-12-01'), pay(750000, 30, '2026-12-01', '2026-12-31')];
-    expect(refundableAmount(payments, day('2026-11-21'))).toEqual({ days: 40, amount: 1000000 });
-    const refunded = [...payments, { status: 'REFUND', amount: 400000, days: 0, coversFrom: null, coversTo: null }];
-    expect(refundableAmount(refunded, day('2026-11-21')).amount).toBe(600000);
+    // 20 kun turdi: 1 500 000 - 20 x 55 000 = 400 000.
+    expect(refundableAmount(payments, day('2026-11-21'), day('2026-11-01')).amount).toBe(400000);
+    const refunded = [...payments, { status: 'REFUND', amount: 100000, days: 0, coversFrom: null, coversTo: null }];
+    expect(refundableAmount(refunded, day('2026-11-21'), day('2026-11-01')).amount).toBe(300000);
+  });
+
+  it('returns nothing when the days stayed cost more than was paid', () => {
+    // 3 oy to'lab 40 kun turdi: 2 250 000 - 40 x 55 000 = 50 000; 41 kunda esa qaytim yo'q.
+    const payments = [pay(2250000, 90, '2026-09-01', '2026-11-30')];
+    expect(refundableAmount(payments, day('2026-10-11'), day('2026-09-01')).amount).toBe(50000);
+    expect(refundableAmount(payments, day('2026-10-12'), day('2026-09-01')).amount).toBe(0);
+  });
+
+  it('never refunds more than the unused days are worth', () => {
+    // Migrant kuniga 100 000 to'lagan: 5 kun turdi, qolgan 5 kun = 500 000 dan oshmaydi.
+    const r = refundableAmount([pay(1000000, 10, '2026-11-01', '2026-11-11')], day('2026-11-06'), day('2026-11-01'));
+    expect(r.amount).toBe(500000);
   });
 
   it('returns nothing after the paid period ends', () => {
-    expect(refundableAmount([pay(750000, 30, '2026-11-01', '2026-12-01')], day('2026-12-05'))).toEqual({ days: 0, amount: 0 });
+    const r = refundableAmount([pay(750000, 30, '2026-11-01', '2026-12-01')], day('2026-12-05'), day('2026-11-01'));
+    expect(r).toMatchObject({ days: 0, amount: 0 });
   });
 
   it('subtracts refunds from cash income', () => {
@@ -156,5 +178,31 @@ describe('checkout refund', () => {
     ];
     expect(netIncome(rows)).toBe(700000);
     expect(cashCardTotals(rows.filter((r) => r.status !== 'UNPAID')).cash).toBe(700000);
+  });
+});
+
+describe('freeze', () => {
+  const day = (iso: string) => new Date(`${iso}T12:00:00.000Z`);
+  const iso = (d: Date) => d.toISOString().slice(0, 10);
+  const freeze = (from: string, to: string) => ({ startDate: day(from), endDate: day(to) });
+
+  it('moves the due date by the whole freeze when it starts inside the paid period', () => {
+    // 14.01 gacha to'lagan, 20.12–30.12 muzlatildi: muddat 24.01.
+    expect(iso(frozenDueDate(day('2027-01-14'), [freeze('2026-12-20', '2026-12-30')], day('2026-12-17')))).toBe('2027-01-24');
+  });
+
+  it('stops the overdue days from growing while an overdue guest is frozen', () => {
+    // Muddat 01.12 da tugagan, 05.12–15.12 muzlatildi.
+    const f = [freeze('2026-12-05', '2026-12-15')];
+    expect(iso(frozenDueDate(day('2026-12-01'), f, day('2026-12-03')))).toBe('2026-12-01');
+    expect(iso(frozenDueDate(day('2026-12-01'), f, day('2026-12-10')))).toBe('2026-12-06');
+    expect(iso(frozenDueDate(day('2026-12-01'), f, day('2026-12-20')))).toBe('2026-12-11');
+  });
+
+  it('counts frozen days inside a range and finds the active freeze', () => {
+    const f = [freeze('2026-12-05', '2026-12-15'), freeze('2026-12-20', '2026-12-22')];
+    expect(frozenDaysBetween(f, day('2026-12-01'), day('2026-12-21'))).toBe(11);
+    expect(activeFreeze(f, day('2026-12-14'))).toBe(f[0]);
+    expect(activeFreeze(f, day('2026-12-15'))).toBeNull();
   });
 });

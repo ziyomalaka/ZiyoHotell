@@ -17,7 +17,7 @@ import { parsePage } from '../common/errors';
 import { ROLES } from '../common/roles';
 import { ExcelService } from '../reports/excel.service';
 import { ReportsService } from '../reports/reports.service';
-import { CancelPaymentDto, CheckoutDto, CreatePaymentDto, PageQueryDto, RegisterDto, UpdateCustomerDto } from './dto';
+import { CancelPaymentDto, CheckoutDto, CreatePaymentDto, FreezeDto, PageQueryDto, RegisterDto, UpdateCustomerDto } from './dto';
 import { ReceptionService } from './reception.service';
 import { PrismaService } from '../prisma/prisma.service';
 
@@ -143,6 +143,20 @@ export class ReceptionController {
     return this.reception.checkoutStay(body, user.id);
   }
 
+  @Post('stays/:id/freezes')
+  @Permissions('stays.manage')
+  @ApiOperation({ summary: 'Muzlatish qo‘yish: shu kunlarda to‘lov hisoblanmaydi' })
+  addFreeze(@Param('id') id: string, @Body() body: FreezeDto, @CurrentUser() user: { id: string }) {
+    return this.reception.addFreeze(id, body, user.id);
+  }
+
+  @Delete('freezes/:id')
+  @Permissions('stays.manage')
+  @ApiOperation({ summary: 'Muzlatishni olib tashlash' })
+  deleteFreeze(@Param('id') id: string, @CurrentUser() user: { id: string }) {
+    return this.reception.deleteFreeze(id, user.id);
+  }
+
   @Get('payments')
   @ApiOperation({ summary: 'To‘lovlar ro‘yxati' })
   payments(@Query() query: PageQueryDto) {
@@ -209,6 +223,13 @@ export class ReceptionController {
   @ApiOperation({ summary: 'Kirim-chiqim hisoboti (kunlik/haftalik/oylik/yillik)' })
   movement(@Query('range') range?: string, @Query('floor') floor?: string) {
     return this.reports.movementReport(range, floor ? Number(floor) : undefined);
+  }
+
+  @Get('refunds')
+  @Permissions('payments.view')
+  @ApiOperation({ summary: 'Qaytimlar: oxirgi 40 kunda chiqib ketgan mijozlarga qaytarilgan pul' })
+  refunds(@Query('floor') floor?: string) {
+    return this.reports.refundPanel(floor ? Number(floor) : undefined);
   }
 
   @Get('reports/export/excel')

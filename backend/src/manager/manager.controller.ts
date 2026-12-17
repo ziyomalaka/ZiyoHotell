@@ -178,6 +178,13 @@ export class ManagerController {
     return this.reports.movementReport(range, floor ? Number(floor) : undefined);
   }
 
+  @Get('refunds')
+  @Permissions('payments.view')
+  @ApiOperation({ summary: 'Qaytimlar: oxirgi 40 kunda chiqib ketgan mijozlarga qaytarilgan pul' })
+  refunds(@Query('floor') floor?: string) {
+    return this.reports.refundPanel(floor ? Number(floor) : undefined);
+  }
+
   @Get('reports/export/excel')
   @Permissions('reports.export')
   async excelExport(
